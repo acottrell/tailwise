@@ -8,6 +8,7 @@ import { WindCompass } from "@/components/wind-compass";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { compassDirection } from "@/lib/geo-utils";
 import { getNamedRides } from "@/lib/named-rides";
+import { searchKey } from "@/lib/text-match";
 
 type DistanceFilter = "all" | "short" | "medium" | "long" | "long+";
 
@@ -257,14 +258,15 @@ export function RecommendFeed({
     }
 
     // Apply search filter
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase().trim();
-      routes = routes.filter((r) => {
-        const name = r.name.toLowerCase();
-        const cafe = (r.cafeStop ?? "").toLowerCase();
-        const dest = (r.destination ?? "").toLowerCase();
-        return name.includes(q) || cafe.includes(q) || dest.includes(q);
-      });
+    // Apostrophes, accents, hyphens and spaces are ignored on both sides,
+    // so "edo" finds "E'DO Coffee" and "E-DO".
+    const q = searchKey(searchQuery);
+    if (q) {
+      routes = routes.filter((r) =>
+        [r.name, r.cafeStop, r.destination].some((field) =>
+          searchKey(field ?? "").includes(q)
+        )
+      );
     }
 
     return routes;

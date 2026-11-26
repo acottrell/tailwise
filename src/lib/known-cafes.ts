@@ -5,6 +5,7 @@
 
 import { cafePositionOnRoute } from "@/lib/geo-utils";
 import type { Coordinate } from "@/lib/types";
+import { foldText } from "@/lib/text-match";
 
 export interface KnownCafe {
   name: string;
@@ -22,11 +23,7 @@ const FILLER = new Set([
 ]);
 
 function tokens(name: string): string[] {
-  return name
-    .normalize("NFKD")
-    .replace(/\p{M}/gu, "") // café → cafe
-    .toLowerCase()
-    .replace(/['‘’`]/g, "") // E’DO → edo, Surfin' → surfin
+  return foldText(name)
     .replace(/[^a-z0-9]+/g, " ")
     .split(" ")
     .filter(Boolean);
