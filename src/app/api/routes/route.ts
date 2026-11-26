@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { nanoid } from "nanoid";
-import { insertRoute, findRouteIdByStravaId } from "@/lib/db/queries";
+import { insertRoute, findRouteIdByStravaId, findKnownCafes } from "@/lib/db/queries";
+import { findKnownCafe, pickCafeLocation, KnownCafe } from "@/lib/known-cafes";
 import { decodePolyline } from "@/lib/polyline";
 import { analyzeRoute } from "@/lib/route-analyzer";
-import { centroid, cafePositionOnRoute } from "@/lib/geo-utils";
+import { centroid } from "@/lib/geo-utils";
 import { Coordinate } from "@/lib/types";
 import { extractRouteId, fetchStravaRoute, getServerAccessToken, resolveStravaAppLink } from "@/lib/strava";
 import { sanitizeOrReject, isValidStravaUrl, isStravaAppLink } from "@/lib/sanitize";
@@ -200,17 +201,27 @@ async function geocodeCafes(
   names: string[],
   routeCoords: Coordinate[]
 ): Promise<({ lat: number; lng: number } | null)[]> {
+  // Cafes already pinned on another route come first: they've been checked
+  // (or hand-placed), and they cover cafes OSM doesn't know. A lookup failure
+  // just means everything falls through to OSM.
+  const known: KnownCafe[] = await findKnownCafes().catch(() => []);
+
   // Nominatim (OpenStreetMap): free, no key. Its usage policy caps at one
   // request per second, so cafes are geocoded sequentially. Cafe names are
   // often generic ("The Hub"), so rather than trusting the top hit, take
-  // up to ten candidates near the route and keep the one closest to the
-  // polyline — and only if it's within 1km of it.
+  // up to ten candidates near the route and let pickCafeLocation choose
+  // (within 1km of the polyline, nearest halfway round).
   const center = centroid(routeCoords);
   const box = 0.4;
   const viewbox = `${center.lng - box},${center.lat + box},${center.lng + box},${center.lat - box}`;
   const results: ({ lat: number; lng: number } | null)[] = [];
 
   for (const name of names) {
+    const reused = findKnownCafe(name, routeCoords, known);
+    if (reused) {
+      results.push(reused);
+      continue;
+    }
     try {
       const url = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(name)}&format=json&limit=10&viewbox=${viewbox}&bounded=1`;
       const res = await fetch(url, {
@@ -219,17 +230,11 @@ async function geocodeCafes(
         },
       });
       const data: { lat: string; lon: string }[] = await res.json();
-      let best: { lat: number; lng: number } | null = null;
-      let bestOff = Infinity;
-      for (const hit of Array.isArray(data) ? data : []) {
-        const loc = { lat: parseFloat(hit.lat), lng: parseFloat(hit.lon) };
-        const off = cafePositionOnRoute(routeCoords, loc).offRouteMeters;
-        if (off < bestOff) {
-          bestOff = off;
-          best = loc;
-        }
-      }
-      results.push(bestOff <= 1000 ? best : null);
+      const hits = (Array.isArray(data) ? data : []).map((hit) => ({
+        lat: parseFloat(hit.lat),
+        lng: parseFloat(hit.lon),
+      }));
+      results.push(pickCafeLocation(hits, routeCoords));
     } catch {
       results.push(null);
     }

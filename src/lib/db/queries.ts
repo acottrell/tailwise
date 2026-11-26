@@ -1,7 +1,8 @@
 import { db } from "./index";
 import { routes, weeklyRides, weeklyAnnouncements } from "./schema";
-import { eq, and, gte, lte, sql } from "drizzle-orm";
+import { eq, and, gte, lte, ne, sql } from "drizzle-orm";
 import { Coordinate, ParsedRoute, RouteType } from "@/lib/types";
+import { knownCafesFromRows, KnownCafe } from "@/lib/known-cafes";
 
 export type RouteRow = typeof routes.$inferSelect;
 
@@ -153,4 +154,18 @@ export async function searchRoutes(query: string): Promise<RouteRow[]> {
       )
     )
     .limit(20);
+}
+
+/** Every cafe location already on a live or pending route (hidden routes excluded). */
+export async function findKnownCafes(): Promise<KnownCafe[]> {
+  const rows = await db
+    .select({
+      cafeStop: routes.cafeStop,
+      cafeLat: routes.cafeLat,
+      cafeLng: routes.cafeLng,
+      cafeStops: routes.cafeStops,
+    })
+    .from(routes)
+    .where(ne(routes.status, "hidden"));
+  return knownCafesFromRows(rows);
 }
