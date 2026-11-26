@@ -5,13 +5,32 @@
  */
 
 const HTML_TAG_RE = /<[^>]*>/g;
-const ALLOWED_CHARS_RE = /^[a-zA-Z0-9\s\-,.'&()/!@£€:;]+$/;
+// Letters from any script (é, ü, ñ…) plus their combining marks, digits and a
+// small set of punctuation. < and > stay out, so nothing can open a tag.
+const ALLOWED_CHARS_RE = /^[\p{L}\p{M}0-9\s\-,.'"&()/!@£€:;]+$/u;
 
 /**
- * Strip HTML tags, trim whitespace, enforce max length.
+ * Phones and Google Maps swap in "smart" punctuation (E’DO, “Frisky”, —), so a
+ * pasted name never matches what a rider would type. Fold it to plain ASCII.
+ */
+function normalizePunctuation(input: string): string {
+  return input
+    .normalize("NFC")
+    .replace(/[‘’‚‛′]/g, "'")
+    .replace(/[“”„‟″]/g, '"')
+    .replace(/[–—]/g, "-")
+    .replace(/…/g, "...")
+    .replace(/ /g, " ");
+}
+
+/**
+ * Normalise punctuation, strip HTML tags, trim whitespace, enforce max length.
  */
 export function sanitize(input: string, maxLength: number): string {
-  return input.replace(HTML_TAG_RE, "").trim().slice(0, maxLength);
+  return normalizePunctuation(input)
+    .replace(HTML_TAG_RE, "")
+    .trim()
+    .slice(0, maxLength);
 }
 
 /**
