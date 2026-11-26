@@ -8,6 +8,7 @@ import { centroid, cafePositionOnRoute } from "@/lib/geo-utils";
 import { Coordinate } from "@/lib/types";
 import { extractRouteId, fetchStravaRoute, getServerAccessToken, resolveStravaAppLink } from "@/lib/strava";
 import { sanitizeOrReject, isValidStravaUrl, isStravaAppLink } from "@/lib/sanitize";
+import { buildNotificationEmail } from "@/lib/notification-email";
 
 const submitSchema = z.object({
   stravaUrl: z.string().url(),
@@ -128,9 +129,11 @@ export async function POST(request: NextRequest) {
     let cafeLng: number | null = null;
     const cafeStopsJson: { name: string; lat?: number; lng?: number }[] | null =
       cafeNames.length > 1 ? [] : null;
+    let unplacedCafes: string[] = [];
 
     if (cafeNames.length > 0) {
       const coords = await geocodeCafes(cafeNames, analyzed.coordinates);
+      unplacedCafes = cafeNames.filter((_, i) => !coords[i]);
       cafeLat = coords[0]?.lat ?? null;
       cafeLng = coords[0]?.lng ?? null;
       if (cafeStopsJson) {
@@ -173,7 +176,7 @@ export async function POST(request: NextRequest) {
     });
 
     // Send email notification
-    await sendNotification(strava.name, stravaUrl, cleanSource, id).catch(
+    await sendNotification(strava.name, stravaUrl, cleanSource, id, unplacedCafes).catch(
       () => {} // Don't fail the submission if email fails
     );
 
@@ -241,13 +244,22 @@ async function sendNotification(
   routeName: string,
   stravaUrl: string,
   submitter: string | null,
-  routeId: string
+  routeId: string,
+  unplacedCafes: string[]
 ) {
   const apiKey = process.env.RESEND_API_KEY;
   const adminEmail = process.env.ADMIN_EMAIL;
   if (!apiKey || !adminEmail) return;
 
   const appUrl = process.env.NEXT_PUBLIC_APP_URL || "https://tailwise.app";
+  const { subject, html } = buildNotificationEmail({
+    routeName,
+    stravaUrl,
+    submitter,
+    routeId,
+    appUrl,
+    unplacedCafes,
+  });
 
   await fetch("https://api.resend.com/emails", {
     method: "POST",
@@ -258,17 +270,8 @@ async function sendNotification(
     body: JSON.stringify({
       from: "Tailwise <onboarding@resend.dev>",
       to: adminEmail,
-      subject: `New route submission: ${routeName}`,
-      html: `
-        <p>A new route has been submitted to Tailwise.</p>
-        <ul>
-          <li><strong>Route:</strong> ${routeName}</li>
-          <li><strong>Strava:</strong> <a href="${stravaUrl}">${stravaUrl}</a></li>
-          <li><strong>Preview:</strong> <a href="${appUrl}/route/${routeId}">${routeName} on Tailwise</a></li>
-          ${submitter ? `<li><strong>Submitted by:</strong> ${submitter}</li>` : ""}
-        </ul>
-        <p><a href="${appUrl}/admin">Review in admin</a></p>
-      `,
+      subject,
+      html,
     }),
   });
 }
